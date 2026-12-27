@@ -1,0 +1,121 @@
+# ==============================================================================
+# Lilishop 核心中间件 Docker Compose 编排（MySQL 8.0 + Redis 7.0 + Elasticsearch 8.19）
+# 用途：仅拉起数据库与缓存中间件，配合本地源码联调或独立部署使用。
+# 说明：
+# - 首次初始化自动按序执行 init/mysql/01_lilishop.sql -> 999_apply_patches.sh (patches/*.sql)
+# - 可复制 .env.example 为 .env 覆盖默认口令与持久化目录
+# - 存量老实例若曾使用 ../volumes/data/redsidata，请设置 REDIS_DATA_DIR=../volumes/data/redsidata
+# - Elasticsearch（Week 2 检索改造）：启用前将 elasticsearch-analysis-ik-{ES版本}.zip 解压到
+#   ./init/ik 目录（与镜像版本严格一致），并把后端配置 lili.search.engine=elasticsearch
+# ==============================================================================
+
+services:
+  mysql:
+    image: mysql:8.0.30
+    restart: unless-stopped
+    container_name: mysql
+    volumes:
+      - ${MYSQL_DATA_DIR:-../volumes/data/mysqldata}:/var/lib/mysql
+      - ./config/my.cnf:/etc/mysql/conf.d/my.cnf:ro
+      - ./init/mysql:/docker-entrypoint-initdb.d:ro
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-lilishop}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-lilishop}
+      TZ: Asia/Shanghai
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 -uroot --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    networks:
+      - lilishop
+
+  redis:
+    image: redis:7.0.4
+    restart: unless-stopped
+    container_name: redis
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-lilishop}
+      TZ: Asia/Shanghai
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - ${REDIS_DATA_DIR:-../volumes/data/redisdata}:/data
+    command:
+      - redis-server
+      - --port
+      - "6379"
+      - --requirepass
+      - ${REDIS_PASSWORD:-lilishop}
+      - --appendonly
+      - "yes"
+      - --protected-mode
+      - "no"
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - lilishop
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.27
+    restart: unless-stopped
+    container_name: elasticsearch
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+      - TZ=Asia/Shanghai
+    ports:
+      - "${ES_PORT:-9200}:9200"
+    volumes:
+      - ${ES_DATA_DIR:-../volumes/data/esdata}:/usr/share/elasticsearch/data
+      - ./init/ik:/usr/share/elasticsearch/plugins/ik:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health | grep -q '\\(green\\|yellow\\)'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+    networks:
+      - lilishop
+
+  # RocketMQ 5.x（Week 2.5 消息通道切换：lili.message.provider=rocketmq）
+  # 单机自测注意：默认桥接网络下宿主机访问 broker 需按 config/rocketmq-broker.conf 注释调整 brokerIP1 或使用 host 网络
+  rocketmq-namesrv:
+    image: apache/rocketmq:5.3.2
+    restart: unless-stopped
+    container_name: rocketmq-namesrv
+    command: sh mqnamesrv
+    ports:
+      - "${RMQ_NAMESRV_PORT:-9876}:9876"
+    networks:
+      - lilishop
+
+  rocketmq-broker:
+    image: apache/rocketmq:5.3.2
+    restart: unless-stopped
+    container_name: rocketmq-broker
+    depends_on:
+      - rocketmq-namesrv
+    environment:
+      - NAMESRV_ADDR=rocketmq-namesrv:9876
+      - JAVA_OPT_EXT=-Xms512m -Xmx512m
+    command: sh mqbroker -c /home/rocketmq/broker.conf
+    volumes:
+      - ./config/rocketmq-broker.conf:/home/rocketmq/broker.conf:ro
+      - ${RMQ_DATA_DIR:-../volumes/data/rocketmq-store}:/home/rocketmq/store
+    ports:
+      - "${RMQ_BROKER_PORT:-10911}:10911"
+    networks:
+      - lilishop
+
+networks:
+  lilishop:
+    driver: bridge
