@@ -113,4 +113,4 @@ DB/schema.sql                                                      # 表结构�
 ## 声明
 
 - 上游项目：[beijing_hongye_huicheng/lilishop](https://gitee.com/beijing_hongye_huicheng/lilishop)，Apache-2.0，保留 LICENSE/NOTICE
-- 本仓库为学习与求职作品集用途的 fork 与改造，改造部分见提交历史 `feat:` 提交
+- 本仓库为学习与求职作品集用途的 fork 与改造（整理后统一提交，开发过程见 `docs/` 三份完成报告）；改造源码见 `framework/src/main/java/cn/lili/modules/search/spi/elasticsearch/` 与 `framework/src/main/java/cn/lili/message/transport/`
